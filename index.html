@@ -1,1 +1,252 @@
 
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#090d18">
+<title>Eva AI</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#090d18;color:#edf2ff;
+ font-family:Arial,sans-serif;height:100dvh;
+ display:flex;flex-direction:column
+}
+header{
+ padding:18px;background:#111a2b;
+ border-bottom:1px solid #26334b;
+ display:flex;align-items:center;justify-content:space-between
+}
+.logo{font-size:23px;font-weight:bold;color:#83b7ff}
+.status{font-size:12px;color:#a6b5ce}
+#messages{
+ flex:1;overflow-y:auto;padding:16px;
+ display:flex;flex-direction:column;gap:12px
+}
+.msg{
+ max-width:88%;padding:13px 15px;
+ border-radius:16px;line-height:1.5;
+ white-space:pre-wrap;overflow-wrap:anywhere
+}
+.user{align-self:flex-end;background:#24549a}
+.bot{align-self:flex-start;background:#17243a}
+footer{padding:12px;background:#111a2b}
+.controls{display:flex;gap:8px}
+input,button{
+ border:0;border-radius:12px;padding:13px;
+ font-size:15px
+}
+#message{flex:1;min-width:0;background:#202e45;color:white}
+button{background:#347bd5;color:white;font-weight:bold}
+button:active{opacity:.7}
+.tools{display:flex;gap:8px;margin-top:10px}
+.tools button{flex:1;background:#263954}
+.settings{
+ padding:15px;background:#111a2b;
+ border-bottom:1px solid #26334b
+}
+.settings input{width:100%;margin:5px 0 10px;
+ background:#202e45;color:white}
+.hidden{display:none}
+.small{font-size:12px;color:#9aabc5}
+</style>
+</head>
+<body>
+
+<header>
+ <div>
+  <div class="logo">✦ Eva AI</div>
+  <div class="status" id="status">Sunucu kontrol ediliyor...</div>
+ </div>
+ <button onclick="toggleSettings()">⚙</button>
+</header>
+
+<section id="settings" class="settings hidden">
+ <label>Cloudflare Worker adresi</label>
+ <input id="endpoint" placeholder="https://eva-ai.akarabiyik62.workers.dev/">
+ <label>API Token</label>
+ <input id="token" type="password" placeholder="Cloudflare API_TOKEN">
+ <button onclick="saveSettings()">Ayarları kaydet</button>
+ <button onclick="testServer()">Sunucuyu test et</button>
+ <p class="small">Token bu telefondaki tarayıcıda saklanır. Paylaşılan cihazlarda kullanma.</p>
+</section>
+
+<main id="messages">
+ <div class="msg bot">Merhaba! Ben Eva AI. 😊
+Hazırım! Bugün ne yapıyoruz?</div>
+</main>
+
+<footer>
+ <div class="controls">
+  <input id="message" placeholder="Eva'ya bir şey sor..." autocomplete="off">
+  <button onclick="sendMessage()">Gönder</button>
+ </div>
+ <div class="tools">
+  <button onclick="startMic()">🎤 Konuş</button>
+  <button onclick="speakLast()">🔊 Seslendir</button>
+  <button onclick="clearChat()">Temizle</button>
+ </div>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let history = [];
+let lastReply = "";
+
+$("endpoint").value =
+ localStorage.getItem("eva_endpoint") ||
+ "https://eva-ai.akarabiyik62.workers.dev/";
+
+$("token").value = localStorage.getItem("eva_token") || "";
+
+try {
+ history = JSON.parse(localStorage.getItem("eva_chat") || "[]");
+ history.forEach(item => addMessage(item.role === "user" ? "user" : "bot", item.content));
+} catch(e) {
+ history = [];
+}
+
+function addMessage(type,text){
+ const el=document.createElement("div");
+ el.className="msg "+type;
+ el.textContent=text;
+ $("messages").appendChild(el);
+ $("messages").scrollTop=$("messages").scrollHeight;
+}
+
+function toggleSettings(){
+ $("settings").classList.toggle("hidden");
+}
+
+function saveSettings(){
+ localStorage.setItem("eva_endpoint",$("endpoint").value.trim());
+ localStorage.setItem("eva_token",$("token").value.trim());
+ setStatus("Ayarlar kaydedildi.");
+}
+
+function setStatus(text){
+ $("status").textContent=text;
+}
+
+async function testServer(){
+ const endpoint=$("endpoint").value.trim().replace(/\/+$/,"");
+ if(!endpoint){setStatus("Sunucu adresini gir.");return;}
+ setStatus("Sunucu kontrol ediliyor...");
+ try{
+  const response=await fetch(endpoint+"/",{method:"GET"});
+  const data=await response.json();
+  if(!response.ok) throw new Error("HTTP "+response.status);
+  setStatus("Sunucu çevrimiçi: "+(data.version || "Bağlandı"));
+ }catch(e){
+  setStatus("Bağlantı hatası: "+e.message);
+ }
+}
+
+async function sendMessage(){
+ const input=$("message");
+ const message=input.value.trim();
+ if(!message)return;
+
+ input.value="";
+ addMessage("user",message);
+ history.push({role:"user",content:message});
+ localStorage.setItem("eva_chat",JSON.stringify(history));
+
+ const endpoint=$("endpoint").value.trim().replace(/\/+$/,"");
+ const token=$("token").value.trim();
+
+ if(!endpoint){
+  addMessage("bot","Önce sunucu adresini Ayarlar bölümüne gir.");
+  return;
+ }
+
+ if(!token){
+  addMessage("bot","Önce Cloudflare API_TOKEN değerini Ayarlar bölümüne gir.");
+  return;
+ }
+
+ const loading=document.createElement("div");
+ loading.className="msg bot";
+ loading.textContent="Eva düşünüyor...";
+ $("messages").appendChild(loading);
+
+ try{
+  const response=await fetch(endpoint+"/",{
+   method:"POST",
+   headers:{
+    "Content-Type":"application/json",
+    "Authorization":"Bearer "+token
+   },
+   body:JSON.stringify({
+    message:message,
+    history:history.slice(-12)
+   })
+  });
+
+  const data=await response.json();
+  if(!response.ok) throw new Error(data.error || data.message || "HTTP "+response.status);
+
+  const reply=data.reply || data.response || data.output_text ||
+    data.result?.reply || data.result?.response;
+
+  if(!reply) throw new Error("Sunucu boş cevap döndürdü.");
+
+  lastReply=reply;
+  loading.remove();
+  addMessage("bot",reply);
+
+  history.push({role:"assistant",content:reply});
+  history=history.slice(-40);
+  localStorage.setItem("eva_chat",JSON.stringify(history));
+
+ }catch(e){
+  loading.remove();
+  addMessage("bot","Bağlantı hatası: "+e.message+
+   "\nSunucu adresini, token değerini ve Worker ayarlarını kontrol et.");
+ }
+}
+
+$("message").addEventListener("keydown",e=>{
+ if(e.key==="Enter")sendMessage();
+});
+
+function speakLast(){
+ if(!lastReply){setStatus("Henüz seslendirilecek cevap yok.");return;}
+ if(!window.speechSynthesis){setStatus("Seslendirme desteklenmiyor.");return;}
+ speechSynthesis.cancel();
+ const utterance=new SpeechSynthesisUtterance(lastReply);
+ utterance.lang="tr-TR";
+ speechSynthesis.speak(utterance);
+}
+
+function startMic(){
+ const SR=window.SpeechRecognition || window.webkitSpeechRecognition;
+ if(!SR){setStatus("Ses tanıma desteklenmiyor. Chrome kullan.");return;}
+ const recognition=new SR();
+ recognition.lang="tr-TR";
+ recognition.interimResults=false;
+ recognition.onresult=e=>{
+  $("message").value=e.results[0][0].transcript;
+  sendMessage();
+ };
+ recognition.onerror=e=>setStatus("Mikrofon hatası: "+e.error);
+ recognition.start();
+ setStatus("Seni dinliyorum...");
+}
+
+function clearChat(){
+ if(!confirm("Sohbet geçmişi silinsin mi?"))return;
+ history=[];
+ lastReply="";
+ localStorage.removeItem("eva_chat");
+ $("messages").innerHTML="";
+ addMessage("bot","Merhaba! Ben Eva AI. 😊");
+}
+
+testServer();
+</script>
+</body>
+</html>
